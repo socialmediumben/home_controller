@@ -623,6 +623,13 @@ async def update_display(screen: str, req: DisplayUpdateRequest):
         raise HTTPException(status_code=400, detail="Invalid screen identifier.")
 
     logger.info(f"--> [DISPLAY OVERRIDE] {screen}: {req.title or req.src or (f'grid_size={req.grid_size}' if req.grid_size else '')}")
+    
+    # Automatically stop screen mirroring on this screen if active, so mirror layer doesn't block cast media
+    if screen in manager.active_mirrors:
+        manager.active_mirrors.pop(screen, None)
+        await manager.broadcast({"event": "STOP_MIRROR", "screen": screen})
+        await manager.broadcast({"event": "MIRROR_STATUS", "screen": screen, "active": False})
+
     cur_display = config["current_state"]["displays"].get(screen, {})
     update_data = req.dict(exclude_unset=True)
     cur_display.update(update_data)

@@ -287,6 +287,18 @@ function renderDisplay(displayData, immediate = false) {
   console.log(`[Grimoire Display] Rendering ${currentScreen}:`, displayData);
   currentDisplayState = displayData;
 
+  // Guarantee mirror layer is hidden and media layers are visible if not mirroring
+  if (mirrorLayer && !isMirroring) {
+    mirrorLayer.style.display = 'none';
+    mirrorLayer.style.opacity = '0';
+  }
+  if (layerA && layerA.style.display === 'none') {
+    layerA.style.display = '';
+  }
+  if (layerB && layerB.style.display === 'none') {
+    layerB.style.display = '';
+  }
+
   // Window Overlays
   if (currentScreen === 'window') {
     if (gothicMullions) {
@@ -343,7 +355,8 @@ function renderDisplay(displayData, immediate = false) {
       contentHtml = `<video src="${displayData.src}" autoplay loop muted playsinline></video>`;
     } else {
       const kenBurnsClass = currentScreen === 'frame' ? 'ken-burns' : '';
-      contentHtml = `<img src="${displayData.src}" alt="${displayData.title || ''}" class="${kenBurnsClass}">`;
+      const fallbackAttr = `onerror="if(!this.dataset.fallback){this.dataset.fallback='1';const m=this.src.match(/\\/d\\/([a-zA-Z0-9_-]+)/);if(m){this.src='https://drive.google.com/uc?export=download&id='+m[1];}}"`;
+      contentHtml = `<img src="${displayData.src}" alt="${displayData.title || ''}" class="${kenBurnsClass}" referrerpolicy="no-referrer" crossorigin="anonymous" ${fallbackAttr}>`;
     }
   }
 
@@ -698,7 +711,7 @@ function handleBinaryMirrorFrame(arrayBuffer) {
   });
 }
 
-function stopMirroringDisplay() {
+function stopMirroringDisplay(restoreDisplay = true) {
   console.log(`%c[Grimoire Display: ${currentScreen}] Force stopping screen mirror and restoring display...`, "color: #f97316; font-weight: bold;");
   isMirroring = false;
   receivedFrameCount = 0;
@@ -738,11 +751,13 @@ function stopMirroringDisplay() {
   if (layerA) layerA.style.display = '';
   if (layerB) layerB.style.display = '';
 
-  // Restore current preset overlays & display
-  if (currentDisplayState) {
-    renderDisplay(currentDisplayState, true);
-  } else {
-    fetchCurrentState();
+  // Restore current preset overlays & display if requested
+  if (restoreDisplay) {
+    if (currentDisplayState) {
+      renderDisplay(currentDisplayState, true);
+    } else {
+      fetchCurrentState();
+    }
   }
 }
 
@@ -801,7 +816,7 @@ function connectWebSocket() {
       } else if (msg.event === 'DISPLAY_UPDATED') {
         if (msg.screen === currentScreen) {
           console.log(`%c[Grimoire Display: ${currentScreen}] Received DISPLAY_UPDATED:`, "color: #a855f7; font-weight: bold;", msg.display);
-          stopMirroringDisplay();
+          stopMirroringDisplay(false);
           renderDisplay(msg.display);
         }
 
