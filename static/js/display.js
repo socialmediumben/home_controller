@@ -325,10 +325,10 @@ function renderDisplay(displayData, immediate = false) {
     if (animationFrameId) cancelAnimationFrame(animationFrameId);
   }
 
-  // Frame Overlays
+  // Frame Overlays (Physical frame is installed, internal digital gold frame is permanently disabled)
   if (currentScreen === 'frame') {
     if (ornateFrame) {
-      ornateFrame.style.display = displayData.show_ornate_border !== false ? 'block' : 'none';
+      ornateFrame.style.display = 'none';
     }
     if (captionBanner && captionText) {
       if (displayData.caption) {

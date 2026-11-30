@@ -51,7 +51,7 @@
         "type": "portrait",
         "src": "/static/media/frames/skeleton.svg",
         "caption": "Cursed to guard the sepulcher",
-        "show_ornate_border": true
+        "show_ornate_border": false
       },
       "table": {
         "id": "stone_crypt",
@@ -92,7 +92,7 @@
           "type": "portrait",
           "src": "/static/media/frames/archmage.svg",
           "caption": "Grand Conjurer of the Silver Spire",
-          "show_ornate_border": true
+          "show_ornate_border": false
         },
         "table": {
           "id": "arcane_library",
@@ -132,7 +132,7 @@
           "type": "portrait",
           "src": "/static/media/frames/lich.svg",
           "caption": "The Lich of Mount Caelum",
-          "show_ornate_border": true
+          "show_ornate_border": false
         },
         "table": {
           "id": "flooded_crypt",
@@ -172,7 +172,7 @@
           "type": "portrait",
           "src": "/static/media/frames/barkeep.svg",
           "caption": "Proprietor of The Drunken Dragon",
-          "show_ornate_border": true
+          "show_ornate_border": false
         },
         "table": {
           "id": "tavern_floor",
@@ -212,7 +212,7 @@
           "type": "portrait",
           "src": "/static/media/frames/skeleton.svg",
           "caption": "Cursed to guard the sepulcher",
-          "show_ornate_border": true
+          "show_ornate_border": false
         },
         "table": {
           "id": "stone_crypt",
@@ -252,7 +252,7 @@
           "type": "portrait",
           "src": "/static/media/frames/dragon.svg",
           "caption": "Scourge of the Ashen Peaks",
-          "show_ornate_border": true
+          "show_ornate_border": false
         },
         "table": {
           "id": "volcano_arena",
@@ -292,7 +292,7 @@
           "type": "portrait",
           "src": "/static/media/frames/fey.svg",
           "caption": "Ruler of the Summer Court",
-          "show_ornate_border": true
+          "show_ornate_border": false
         },
         "table": {
           "id": "forest_crossing",
@@ -332,7 +332,7 @@
           "type": "portrait",
           "src": "/static/media/frames/shadows.svg",
           "caption": "Only darkness stares back",
-          "show_ornate_border": true
+          "show_ornate_border": false
         },
         "table": {
           "id": "fog_of_war",

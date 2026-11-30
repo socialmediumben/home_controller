@@ -119,18 +119,11 @@ canvas.weather-canvas {
   position: relative;
 }
 
-/* Ornate Picture Frame (Portrait Monitor) */
+/* Ornate Picture Frame (Portrait Monitor) - Disabled because physical frame is installed */
 .ornate-picture-frame {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
+  display: none !important;
+  visibility: hidden !important;
   pointer-events: none;
-  z-index: 50;
-  border: 36px solid transparent;
-  border-image: linear-gradient(135deg, #d4a34b 0%, #78350f 25%, #fde68a 50%, #451a03 75%, #b48239 100%) 36;
-  box-shadow: inset 0 0 50px rgba(0, 0, 0, 0.8), 0 0 40px rgba(0, 0, 0, 0.9);
 }
 
 .portrait-caption-banner {

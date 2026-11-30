@@ -734,7 +734,7 @@ function setFramePortrait(src, title, caption) {
     title: title,
     src: src,
     caption: caption,
-    show_ornate_border: frameOrnateCheck ? frameOrnateCheck.checked : true
+    show_ornate_border: false
   };
 
   if (ws && ws.readyState === WebSocket.OPEN) {
