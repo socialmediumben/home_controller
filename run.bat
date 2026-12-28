@@ -1,9 +1,9 @@
 @echo off
-title The Wizard's Grimoire - D&D Room Controller v1.3.8
+title The Wizard's Grimoire - D&D Room Controller v1.3.10
 color 06
 cls
 echo ===============================================================================
-echo            THE WIZARD'S GRIMOIRE - D^&D ROOM CONTROLLER [v1.3.8]
+echo            THE WIZARD'S GRIMOIRE - D^&D ROOM CONTROLLER [v1.3.10]
 echo ===============================================================================
 echo.
 echo  Detecting local Wi-Fi / LAN IP address for your tablet...
