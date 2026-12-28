@@ -4,7 +4,8 @@
 # ==============================================================================
 
 param(
-    [switch]$ForceZip
+    [switch]$ForceZip,
+    [switch]$NoRestartPrompt
 )
 
 $ErrorActionPreference = "Continue"
@@ -12,11 +13,25 @@ $AppDir = $PSScriptRoot
 if (-not $AppDir) { $AppDir = Get-Location }
 Set-Location $AppDir
 
+function Get-ServerAppVersion([string]$dir) {
+    $serverFile = Join-Path $dir "server.py"
+    if (Test-Path $serverFile) {
+        $match = Select-String -Path $serverFile -Pattern 'APP_VERSION\s*=\s*"([^"]+)"' | Select-Object -First 1
+        if ($match -and $match.Matches.Count -gt 0) {
+            return $match.Matches[0].Groups[1].Value
+        }
+    }
+    return "unknown"
+}
+
 Write-Host "=================================================================" -ForegroundColor Cyan
 Write-Host "  THE WIZARD'S GRIMOIRE - PULL LATEST UPDATES" -ForegroundColor Cyan
 Write-Host "=================================================================" -ForegroundColor Cyan
 Write-Host ""
 Write-Host "[+] Working Directory: $AppDir" -ForegroundColor White
+
+$OldVersion = Get-ServerAppVersion $AppDir
+Write-Host "[+] Current Installed Version: v$OldVersion" -ForegroundColor White
 
 # 1. Locate Git executable if available
 function Get-GitPath {
@@ -41,35 +56,58 @@ function Get-GitPath {
 $GitExe = Get-GitPath
 $HasGitRepo = Test-Path (Join-Path $AppDir ".git")
 $RepoUrl = "https://github.com/socialmediumben/home_controller.git"
-$ZipUrl = "https://github.com/socialmediumben/home_controller/archive/refs/heads/main.zip"
+$CacheBust = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+$ZipUrl = "https://github.com/socialmediumben/home_controller/archive/refs/heads/main.zip?t=$CacheBust"
 
 $UpdatedViaGit = $false
+$OldCommit = ""
+$NewCommit = ""
+$NewCommitSubject = ""
 
 if ($GitExe -and $HasGitRepo -and (-not $ForceZip)) {
     Write-Host "[+] Git executable found at: $GitExe" -ForegroundColor Cyan
-    Write-Host "[+] Git repository detected. Checking remote URL..." -ForegroundColor White
+    Write-Host "[+] Git repository detected. Fetching latest 'main' from GitHub..." -ForegroundColor Yellow
 
-    # Ensure remote uses public HTTPS URL to prevent SSH / credential prompts
     try {
+        # Ensure remote uses public HTTPS URL to prevent SSH / credential prompts
         & $GitExe remote set-url origin $RepoUrl 2>$null
-    } catch {}
 
-    Write-Host "[+] Pulling latest changes from branch 'main'..." -ForegroundColor Yellow
-    try {
-        $pullOutput = & $GitExe pull origin main 2>&1
-        Write-Host $pullOutput
+        $OldCommit = (& $GitExe rev-parse --short HEAD 2>$null | Out-String).Trim()
+
+        $fetchOutput = & $GitExe fetch origin main 2>&1
         if ($LASTEXITCODE -eq 0) {
-            $UpdatedViaGit = $true
-            Write-Host "    [OK] Git pull completed successfully!" -ForegroundColor Green
+            # Reset tracked files to origin/main so runtime edits to config.json never block updates.
+            # Untracked user files (secrets.json, custom_presets.json, cert.pem, key.pem, uploads) are preserved.
+            $resetOutput = & $GitExe reset --hard origin/main 2>&1
+            if ($LASTEXITCODE -eq 0) {
+                $UpdatedViaGit = $true
+                $NewCommit = (& $GitExe rev-parse --short HEAD 2>$null | Out-String).Trim()
+                $NewCommitSubject = (& $GitExe log -1 --pretty=%s 2>$null | Out-String).Trim()
+
+                if ($OldCommit -and $NewCommit -and ($OldCommit -ne $NewCommit)) {
+                    Write-Host "    [OK] Updated via Git ($OldCommit -> $NewCommit)!" -ForegroundColor Green
+                    Write-Host ""
+                    Write-Host "[+] Changes pulled:" -ForegroundColor Cyan
+                    & $GitExe log --oneline "$OldCommit..$NewCommit" | ForEach-Object {
+                        Write-Host "    $_" -ForegroundColor Gray
+                    }
+                } else {
+                    Write-Host "    [OK] Already up to date with GitHub (commit $NewCommit)!" -ForegroundColor Green
+                }
+            } else {
+                Write-Warning "Git reset returned exit code ($LASTEXITCODE): $resetOutput"
+                Write-Warning "Falling back to direct GitHub download..."
+            }
         } else {
-            Write-Warning "Git pull returned non-zero exit code ($LASTEXITCODE). Falling back to direct GitHub download..."
+            Write-Warning "Git fetch returned exit code ($LASTEXITCODE): $fetchOutput"
+            Write-Warning "Falling back to direct GitHub download..."
         }
     } catch {
-        Write-Warning "Git pull encountered an exception: $_. Falling back to direct GitHub download..."
+        Write-Warning "Git update encountered an exception: $_. Falling back to direct GitHub download..."
     }
 }
 
-# Fallback: Direct GitHub ZIP archive download
+# Fallback: Direct GitHub ZIP archive download (only if Git is unavailable or offline/failed)
 if (-not $UpdatedViaGit) {
     Write-Host "[+] Fetching latest release directly from GitHub: $ZipUrl" -ForegroundColor Yellow
     $tempZip = Join-Path $env:TEMP "grimoire_update_$([System.Guid]::NewGuid().ToString('N')).zip"
@@ -77,7 +115,8 @@ if (-not $UpdatedViaGit) {
 
     try {
         [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
-        Invoke-WebRequest -Uri $ZipUrl -OutFile $tempZip -UseBasicParsing
+        $headers = @{ "Cache-Control" = "no-cache"; "Pragma" = "no-cache" }
+        Invoke-WebRequest -Uri $ZipUrl -OutFile $tempZip -Headers $headers -UseBasicParsing
         Write-Host "    [OK] Downloaded latest repository archive." -ForegroundColor Green
 
         Write-Host "[+] Extracting update package..." -ForegroundColor White
@@ -161,16 +200,62 @@ try {
     Write-Warning "Could not run pip automatically: $_"
 }
 
-# 3. Check if server is currently running and notify
-$socket = Get-NetTCPConnection -LocalPort 8088 -State Listen -ErrorAction SilentlyContinue
-if ($socket) {
-    Write-Host ""
-    Write-Host "[i] Grimoire server is currently running (PID: $($socket.OwningProcess))." -ForegroundColor Yellow
-    Write-Host "    Right-click the tray icon and select 'Restart Server' to apply changes." -ForegroundColor Yellow
-}
-
+# 3. Verify and display installed version
+$NewVersion = Get-ServerAppVersion $AppDir
 Write-Host ""
 Write-Host "=================================================================" -ForegroundColor Cyan
-Write-Host "  Update Process Complete!" -ForegroundColor Green
+if ($OldVersion -ne $NewVersion) {
+    Write-Host "  Update Complete!  v$OldVersion -> v$NewVersion" -ForegroundColor Green
+} else {
+    Write-Host "  Update Complete!  Installed Version: v$NewVersion" -ForegroundColor Green
+}
+if ($NewCommit) {
+    Write-Host "  Latest Commit:    $NewCommit - $NewCommitSubject" -ForegroundColor White
+}
 Write-Host "=================================================================" -ForegroundColor Cyan
+
+# 4. Offer automatic server restart if Grimoire is currently running on port 8088
+$sockets = Get-NetTCPConnection -LocalPort 8088 -State Listen -ErrorAction SilentlyContinue
+if ($sockets) {
+    $pids = ($sockets | Select-Object -ExpandProperty OwningProcess -Unique) -join ", "
+    Write-Host ""
+    Write-Host "[i] Grimoire server is currently running (PID: $pids)." -ForegroundColor Yellow
+
+    if (-not $NoRestartPrompt) {
+        $choice = Read-Host "Restart Grimoire server now so v$NewVersion takes effect? (Y/N)"
+        if ($choice -match "^[Yy]") {
+            Write-Host "[+] Stopping running server..." -ForegroundColor Yellow
+            foreach ($s in $sockets) {
+                Stop-Process -Id $s.OwningProcess -Force -ErrorAction SilentlyContinue
+            }
+            Start-Sleep -Milliseconds 1200
+
+            Write-Host "[+] Starting updated Grimoire server (v$NewVersion)..." -ForegroundColor Cyan
+            $serverLog = Join-Path $AppDir "server_log.txt"
+            $cmdArgs = "/c `"`"$PythonExe`" server.py >> `"$serverLog`" 2>&1`""
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = "cmd.exe"
+            $psi.Arguments = $cmdArgs
+            $psi.WorkingDirectory = $AppDir
+            $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
+            $psi.CreateNoWindow = $true
+            $psi.UseShellExecute = $false
+            [System.Diagnostics.Process]::Start($psi) | Out-Null
+
+            Start-Sleep -Milliseconds 2000
+            $check = Get-NetTCPConnection -LocalPort 8088 -State Listen -ErrorAction SilentlyContinue
+            if ($check) {
+                Write-Host "    [OK] Server restarted and listening on port 8088 (v$NewVersion)!" -ForegroundColor Green
+                Write-Host "    [i] Refresh any open display windows (F5) to load the latest UI." -ForegroundColor Cyan
+            } else {
+                Write-Warning "Server did not bind port 8088 yet. You can start it manually with run.bat."
+            }
+        } else {
+            Write-Host "    Right-click the tray icon -> 'Restart Server' (or re-run run.bat) when ready." -ForegroundColor Yellow
+        }
+    }
+} else {
+    Write-Host ""
+    Write-Host "[i] Server is not running yet. Run 'run.bat' to launch v$NewVersion." -ForegroundColor Cyan
+}
 Write-Host ""
