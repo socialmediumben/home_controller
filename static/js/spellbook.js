@@ -792,12 +792,12 @@ if (brightSlider) {
 
 function setColor(hex) {
   playChime(550, 'sine', 0.1);
-  sendLightingUpdate({ color: hex });
+  sendLightingUpdate({ power: true, color: hex, effect: 'none' });
 }
 
 if (customColorPicker) {
   customColorPicker.addEventListener('change', (e) => {
-    sendLightingUpdate({ color: e.target.value });
+    sendLightingUpdate({ power: true, color: e.target.value, effect: 'none' });
   });
 }
 

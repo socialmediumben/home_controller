@@ -36,7 +36,7 @@ if not os.path.exists(FAVICON_PATH):
     FAVICON_PATH = os.path.join(STATIC_DIR, "favicon.svg")
 os.makedirs(UPLOADS_DIR, exist_ok=True)
 
-APP_VERSION = "1.3.9"
+APP_VERSION = "1.3.10"
 
 # Helper to get local LAN IP address
 def get_local_ip() -> str:
@@ -746,15 +746,21 @@ async def update_display(screen: str, req: DisplayUpdateRequest):
 @app.post("/api/lighting")
 async def update_lighting(req: LightingUpdateRequest):
     cur_light = config["current_state"]["lighting"]
+    # When a specific color is requested without an explicit effect, stop any active effect loop
+    # (e.g. fire / lightning / candle_flicker) so it never overrides the user's chosen color.
+    effective_effect = req.effect
+    if req.color is not None and effective_effect is None:
+        effective_effect = "none"
+
     if req.power is not None: cur_light["power"] = req.power
     if req.brightness is not None: cur_light["brightness"] = req.brightness
     if req.color is not None: cur_light["color"] = req.color
-    if req.effect is not None: cur_light["effect"] = req.effect
+    if effective_effect is not None: cur_light["effect"] = effective_effect
     save_config(config)
 
     await light_controller.apply_state(
         power=req.power, brightness=req.brightness,
-        color=req.color, effect=req.effect
+        color=req.color, effect=effective_effect
     )
 
     payload = {
