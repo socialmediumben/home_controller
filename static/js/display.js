@@ -1,4 +1,4 @@
-const DISPLAY_CLIENT_VERSION = "1.3.8";
+const DISPLAY_CLIENT_VERSION = "1.3.9";
 
 // Determine screen type: query param takes precedence (?screen=window), then URL pathname
 const urlParams = new URLSearchParams(window.location.search);
@@ -18,6 +18,8 @@ const screenLabelEl = document.getElementById('screenLabel');
 if (screenLabelEl) screenLabelEl.textContent = `v${DISPLAY_CLIENT_VERSION} - ${currentScreen.toUpperCase()}`;
 
 // Elements
+const displayViewport = document.getElementById('displayViewport');
+const tableStage = document.getElementById('tableStage');
 const layerA = document.getElementById('layerA');
 const layerB = document.getElementById('layerB');
 const mirrorLayer = document.getElementById('mirrorLayer');
@@ -37,6 +39,7 @@ const fsBtn = document.getElementById('fsBtn');
 let activeLayer = layerA;
 let inactiveLayer = layerB;
 let currentDisplayState = null;
+let lastRenderedMediaKey = null;
 let animationFrameId = null;
 let crossfadeTimeout = null;
 
@@ -281,6 +284,46 @@ function renderWeatherLoop(effectType) {
   animationFrameId = requestAnimationFrame(() => renderWeatherLoop(effectType));
 }
 
+// Apply Tabletop Map Zoom, Pan, Fit, and Optional White Table Border in-place
+function applyTableViewport(displayData) {
+  if (currentScreen !== 'table') {
+    if (displayViewport) displayViewport.classList.remove('table-white-border');
+    if (tableStage) tableStage.style.inset = '0';
+    return;
+  }
+
+  const borderEnabled = Boolean(displayData && displayData.map_border_enabled);
+  const rawBorderSize = displayData && displayData.map_border_size !== undefined
+    ? Number(displayData.map_border_size)
+    : 12;
+  const borderSize = Math.max(2, Math.min(30, isNaN(rawBorderSize) ? 12 : rawBorderSize));
+
+  if (displayViewport) {
+    displayViewport.classList.toggle('table-white-border', borderEnabled);
+  }
+  if (tableStage) {
+    tableStage.style.inset = borderEnabled ? `${borderSize}vmin` : '0';
+  }
+
+  const rawZoom = displayData && displayData.map_zoom !== undefined ? Number(displayData.map_zoom) : 1;
+  const zoom = Math.max(0.5, Math.min(4.0, isNaN(rawZoom) ? 1 : rawZoom));
+  const rawPanX = displayData && displayData.map_pan_x !== undefined ? Number(displayData.map_pan_x) : 0;
+  const panX = Math.max(-150, Math.min(150, isNaN(rawPanX) ? 0 : rawPanX));
+  const rawPanY = displayData && displayData.map_pan_y !== undefined ? Number(displayData.map_pan_y) : 0;
+  const panY = Math.max(-150, Math.min(150, isNaN(rawPanY) ? 0 : rawPanY));
+  const fit = displayData && displayData.map_fit === 'contain' ? 'contain' : 'cover';
+
+  [layerA, layerB].forEach((layer) => {
+    if (!layer) return;
+    const mediaEl = layer.querySelector('img, video');
+    if (mediaEl) {
+      mediaEl.style.objectFit = fit;
+      mediaEl.style.transform = `translate(${panX}%, ${panY}%) scale(${zoom})`;
+      mediaEl.style.transformOrigin = 'center center';
+    }
+  });
+}
+
 // Media Render & Crossfade
 function renderDisplay(displayData, immediate = false) {
   if (!displayData) return;
@@ -292,10 +335,10 @@ function renderDisplay(displayData, immediate = false) {
     mirrorLayer.style.display = 'none';
     mirrorLayer.style.opacity = '0';
   }
-  if (layerA && layerA.style.display === 'none') {
+  if (layerA && layerA.style.display === 'none' && !isMirroring) {
     layerA.style.display = '';
   }
-  if (layerB && layerB.style.display === 'none') {
+  if (layerB && layerB.style.display === 'none' && !isMirroring) {
     layerB.style.display = '';
   }
 
@@ -306,6 +349,7 @@ function renderDisplay(displayData, immediate = false) {
     }
 
     if (displayData.type === 'canvas_effect') {
+      lastRenderedMediaKey = `canvas:${displayData.effect_type || ''}`;
       if (weatherCanvas) weatherCanvas.style.display = 'block';
       if (animationFrameId) cancelAnimationFrame(animationFrameId);
       initParticles(displayData.effect_type);
@@ -340,10 +384,32 @@ function renderDisplay(displayData, immediate = false) {
     }
   }
 
-  // Table Overlays
+  // Table Overlays & Live Viewport (Grid, White Border, Zoom, Pan)
   if (currentScreen === 'table') {
     updateGrid(displayData.grid_enabled, displayData.grid_size, displayData.grid_color, displayData.grid_shape || 'square');
+    applyTableViewport(displayData);
+  } else {
+    applyTableViewport(null);
   }
+
+  // Compute media identity key so pure zoom/pan/border/grid updates never trigger a 1200ms crossfade flicker
+  const mediaKey = JSON.stringify({
+    type: displayData.type || '',
+    src: displayData.src || '',
+    roll20_url: displayData.roll20_url || '',
+    effect_type: displayData.effect_type || '',
+  });
+
+  if (isMirroring && mediaKey === lastRenderedMediaKey) {
+    // Keep active screen mirror alive while updating white border / grid live
+    return;
+  }
+
+  if (!immediate && mediaKey === lastRenderedMediaKey && activeLayer && activeLayer.innerHTML.trim() !== '') {
+    applyTableViewport(displayData);
+    return;
+  }
+  lastRenderedMediaKey = mediaKey;
 
   // Generate Media HTML
   let contentHtml = '';
@@ -369,6 +435,7 @@ function renderDisplay(displayData, immediate = false) {
   // If immediate (initial load or empty layer), display instantly
   if (immediate || !activeLayer.innerHTML.trim()) {
     activeLayer.innerHTML = contentHtml;
+    applyTableViewport(displayData);
     activeLayer.classList.remove('incoming');
     activeLayer.classList.add('active');
     inactiveLayer.classList.remove('active', 'incoming');
@@ -378,6 +445,7 @@ function renderDisplay(displayData, immediate = false) {
 
   // Smooth Crossfade transition
   inactiveLayer.innerHTML = contentHtml;
+  applyTableViewport(displayData);
   inactiveLayer.classList.add('incoming');
   activeLayer.classList.remove('active');
 
@@ -816,7 +884,15 @@ function connectWebSocket() {
       } else if (msg.event === 'DISPLAY_UPDATED') {
         if (msg.screen === currentScreen) {
           console.log(`%c[Grimoire Display: ${currentScreen}] Received DISPLAY_UPDATED:`, "color: #a855f7; font-weight: bold;", msg.display);
-          stopMirroringDisplay(false);
+          const incomingMediaKey = JSON.stringify({
+            type: msg.display?.type || '',
+            src: msg.display?.src || '',
+            roll20_url: msg.display?.roll20_url || '',
+            effect_type: msg.display?.effect_type || '',
+          });
+          if (isMirroring && incomingMediaKey !== lastRenderedMediaKey) {
+            stopMirroringDisplay(false);
+          }
           renderDisplay(msg.display);
         }
 

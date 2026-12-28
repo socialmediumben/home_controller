@@ -36,7 +36,7 @@ if not os.path.exists(FAVICON_PATH):
     FAVICON_PATH = os.path.join(STATIC_DIR, "favicon.svg")
 os.makedirs(UPLOADS_DIR, exist_ok=True)
 
-APP_VERSION = "1.3.8"
+APP_VERSION = "1.3.9"
 
 # Helper to get local LAN IP address
 def get_local_ip() -> str:
@@ -199,6 +199,14 @@ def load_config() -> Dict[str, Any]:
         cfg["table_grid_shape"] = secrets["table_grid_shape"]
     else:
         cfg.setdefault("table_grid_shape", "square")
+    if "table_border_enabled" in secrets:
+        cfg["table_border_enabled"] = bool(secrets["table_border_enabled"])
+    else:
+        cfg.setdefault("table_border_enabled", False)
+    if "table_border_size" in secrets:
+        cfg["table_border_size"] = max(2, min(30, int(secrets["table_border_size"])))
+    else:
+        cfg.setdefault("table_border_size", 12)
     if "display_mapping" in secrets:
         cfg["display_mapping"] = secrets["display_mapping"]
     else:
@@ -227,6 +235,10 @@ def save_config(cfg: Dict[str, Any]):
         secrets["table_grid_size"] = cfg["table_grid_size"]
     if "table_grid_shape" in cfg:
         secrets["table_grid_shape"] = cfg["table_grid_shape"]
+    if "table_border_enabled" in cfg:
+        secrets["table_border_enabled"] = bool(cfg["table_border_enabled"])
+    if "table_border_size" in cfg:
+        secrets["table_border_size"] = int(cfg["table_border_size"])
     if "display_mapping" in cfg:
         secrets["display_mapping"] = cfg["display_mapping"]
 
@@ -409,6 +421,13 @@ class DisplayUpdateRequest(BaseModel):
     grid_shape: Optional[str] = None
     grid_color: Optional[str] = None
     roll20_url: Optional[str] = None
+    map_zoom: Optional[float] = None
+    map_pan_x: Optional[float] = None
+    map_pan_y: Optional[float] = None
+    map_fit: Optional[str] = None
+    map_border_enabled: Optional[bool] = None
+    map_border_size: Optional[int] = None
+    persist: Optional[bool] = True
 
 class LightingUpdateRequest(BaseModel):
     power: Optional[bool] = None
@@ -453,6 +472,14 @@ async def get_favicon():
 async def get_state():
     state = config.get("current_state", {})
     state["lighting"] = light_controller.get_state()
+    if "displays" in state and "table" in state["displays"]:
+        td = state["displays"]["table"]
+        td.setdefault("map_zoom", 1.0)
+        td.setdefault("map_pan_x", 0.0)
+        td.setdefault("map_pan_y", 0.0)
+        td.setdefault("map_fit", "cover")
+        td.setdefault("map_border_enabled", bool(config.get("table_border_enabled", False)))
+        td.setdefault("map_border_size", int(config.get("table_border_size", 12)))
     port = config.get("server", {}).get("port", 8088)
 
     all_presets = config.get("presets", [])
@@ -474,6 +501,8 @@ async def get_state():
         "selected_scenes": selected_scenes,
         "table_grid_size": config.get("table_grid_size", 22),
         "table_grid_shape": config.get("table_grid_shape", "square"),
+        "table_border_enabled": bool(config.get("table_border_enabled", False)),
+        "table_border_size": int(config.get("table_border_size", 12)),
         "hubspace": {
             "enabled": config.get("hubspace", {}).get("enabled", False),
             "username": config.get("hubspace", {}).get("username", "")
@@ -512,10 +541,18 @@ async def activate_scene(req: SceneSelectRequest):
         displays = copy.deepcopy(selected["displays"])
         calibrated_grid_size = config.get("table_grid_size")
         calibrated_grid_shape = config.get("table_grid_shape", "square")
+        persisted_border_enabled = bool(config.get("table_border_enabled", False))
+        persisted_border_size = int(config.get("table_border_size", 12))
         if "table" in displays:
             if calibrated_grid_size:
                 displays["table"]["grid_size"] = calibrated_grid_size
             displays["table"]["grid_shape"] = calibrated_grid_shape
+            displays["table"].setdefault("map_zoom", 1.0)
+            displays["table"].setdefault("map_pan_x", 0.0)
+            displays["table"].setdefault("map_pan_y", 0.0)
+            displays["table"].setdefault("map_fit", "cover")
+            displays["table"]["map_border_enabled"] = persisted_border_enabled
+            displays["table"]["map_border_size"] = persisted_border_size
 
         config["current_state"]["displays"] = displays
         config["current_state"]["lighting"] = selected["lighting"]
@@ -622,16 +659,53 @@ async def update_display(screen: str, req: DisplayUpdateRequest):
     if screen not in ("window", "frame", "table"):
         raise HTTPException(status_code=400, detail="Invalid screen identifier.")
 
-    logger.info(f"--> [DISPLAY OVERRIDE] {screen}: {req.title or req.src or (f'grid_size={req.grid_size}' if req.grid_size else '')}")
-    
-    # Automatically stop screen mirroring on this screen if active, so mirror layer doesn't block cast media
-    if screen in manager.active_mirrors:
+    update_data = req.dict(exclude_unset=True)
+    should_persist = bool(update_data.pop("persist", True))
+
+    # Clamp tabletop viewport values to safe bounds
+    if "map_zoom" in update_data and update_data["map_zoom"] is not None:
+        update_data["map_zoom"] = round(max(0.5, min(4.0, float(update_data["map_zoom"]))), 3)
+    if "map_pan_x" in update_data and update_data["map_pan_x"] is not None:
+        update_data["map_pan_x"] = round(max(-150.0, min(150.0, float(update_data["map_pan_x"]))), 2)
+    if "map_pan_y" in update_data and update_data["map_pan_y"] is not None:
+        update_data["map_pan_y"] = round(max(-150.0, min(150.0, float(update_data["map_pan_y"]))), 2)
+    if "map_border_size" in update_data and update_data["map_border_size"] is not None:
+        update_data["map_border_size"] = max(2, min(30, int(update_data["map_border_size"])))
+    if "map_fit" in update_data and update_data["map_fit"] not in ("cover", "contain"):
+        update_data["map_fit"] = "cover"
+
+    is_media_override = any(k in update_data for k in ("src", "roll20_url", "type", "effect_type"))
+
+    if should_persist or is_media_override:
+        summary = (
+            req.title
+            or req.src
+            or (f"grid_size={req.grid_size}" if req.grid_size is not None else "")
+            or (f"zoom={update_data.get('map_zoom')}, pan=({update_data.get('map_pan_x')},{update_data.get('map_pan_y')}), border={update_data.get('map_border_enabled')}/{update_data.get('map_border_size')}")
+        )
+        logger.info(f"--> [DISPLAY OVERRIDE] {screen}: {summary}")
+
+    # Automatically stop screen mirroring on this screen if media is being overridden (keep mirror alive for pure border/grid adjustments)
+    if is_media_override and screen in manager.active_mirrors:
         manager.active_mirrors.pop(screen, None)
         await manager.broadcast({"event": "STOP_MIRROR", "screen": screen})
         await manager.broadcast({"event": "MIRROR_STATUS", "screen": screen, "active": False})
 
     cur_display = config["current_state"]["displays"].get(screen, {})
-    update_data = req.dict(exclude_unset=True)
+
+    # When casting a new battlemap onto the table, reset zoom/pan cleanly unless explicitly specified, while keeping border preference
+    if screen == "table" and "src" in update_data and update_data["src"] != cur_display.get("src"):
+        if "map_zoom" not in update_data:
+            update_data["map_zoom"] = 1.0
+        if "map_pan_x" not in update_data:
+            update_data["map_pan_x"] = 0.0
+        if "map_pan_y" not in update_data:
+            update_data["map_pan_y"] = 0.0
+        if "map_border_enabled" not in update_data:
+            update_data["map_border_enabled"] = bool(config.get("table_border_enabled", cur_display.get("map_border_enabled", False)))
+        if "map_border_size" not in update_data:
+            update_data["map_border_size"] = int(config.get("table_border_size", cur_display.get("map_border_size", 12)))
+
     cur_display.update(update_data)
     config["current_state"]["displays"][screen] = cur_display
 
@@ -647,7 +721,14 @@ async def update_display(screen: str, req: DisplayUpdateRequest):
             if "table" in p.get("displays", {}):
                 p["displays"]["table"]["grid_shape"] = req.grid_shape
 
-    save_config(config)
+    if screen == "table" and "map_border_enabled" in update_data and update_data["map_border_enabled"] is not None:
+        config["table_border_enabled"] = bool(update_data["map_border_enabled"])
+
+    if screen == "table" and "map_border_size" in update_data and update_data["map_border_size"] is not None:
+        config["table_border_size"] = int(update_data["map_border_size"])
+
+    if should_persist:
+        save_config(config)
 
     payload = {
         "event": "DISPLAY_UPDATED",
@@ -655,7 +736,9 @@ async def update_display(screen: str, req: DisplayUpdateRequest):
         "screen": screen,
         "display": cur_display,
         "table_grid_size": config.get("table_grid_size", 22),
-        "table_grid_shape": config.get("table_grid_shape", "square")
+        "table_grid_shape": config.get("table_grid_shape", "square"),
+        "table_border_enabled": bool(config.get("table_border_enabled", False)),
+        "table_border_size": int(config.get("table_border_size", 12))
     }
     await manager.broadcast(payload)
     return {"status": "ok", "screen": screen, "display": cur_display}
@@ -958,6 +1041,10 @@ async def websocket_endpoint(websocket: WebSocket):
                         "selected_rooms": full_state["selected_rooms"],
                         "selected_devices": full_state["selected_devices"],
                         "selected_scenes": full_state["selected_scenes"],
+                        "table_grid_size": full_state["table_grid_size"],
+                        "table_grid_shape": full_state["table_grid_shape"],
+                        "table_border_enabled": full_state["table_border_enabled"],
+                        "table_border_size": full_state["table_border_size"],
                         "peers": manager.get_peer_status(),
                         "active_mirrors": dict(manager.active_mirrors),
                         "network": {

@@ -26,6 +26,24 @@ html, body {
   align-items: center;
   justify-content: center;
   overflow: hidden;
+  transition: background-color 0.25s ease;
+}
+
+/* Optional White Table Border Mode (character sheets & food margins around battlemap) */
+.display-viewport.table-white-border {
+  background: #ffffff;
+}
+
+.table-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #000;
+  transition: inset 0.22s ease, box-shadow 0.22s ease;
+}
+
+.display-viewport.table-white-border .table-stage {
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.16), 0 8px 28px rgba(0, 0, 0, 0.14);
 }
 
 /* Layer Cross-Fading */
@@ -61,6 +79,7 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
 }
 
 .media-container img, 
@@ -68,6 +87,8 @@ html, body {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  transform-origin: center center;
+  will-change: transform;
 }
 
 .media-container iframe {
